@@ -19,7 +19,8 @@
 #                   source; a sent source needs no entry
 #
 # The script the request names runs in the source tree and writes the files to
-# return into $REMOTE_BUILD_OUT; $REMOTE_BUILD_PLATFORM names the platform.
+# return into $REMOTE_BUILD_OUT; $REMOTE_BUILD_PLATFORM names the platform
+# and $REMOTE_BUILD_VERSION the version the caller asked for, if any.
 # The token of the requesting forge needs Actions write here, Contents write
 # as well when it sends sources, and must not hold Workflows. A public
 # repository publishes its logs and sent sources.
@@ -44,6 +45,11 @@ on:
         description: Path of the build script inside the source
         required: true
         type: string
+      version:
+        description: The version the script builds; empty means none
+        required: false
+        default: ""
+        type: string
       source:
         description: https URL of the source; empty means a src/ branch here
         required: false
@@ -65,6 +71,7 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
           COMMIT: ${{ inputs.commit }}
           SCRIPT: ${{ inputs.script }}
+          VERSION: ${{ inputs.version }}
           SOURCE: ${{ inputs.source }}
           OWN: ${{ github.server_url }}/${{ github.repository }}
           MACHINE: ${{ fromJSON(vars.BUILD_MACHINES || '{"linux/amd64":"ubuntu-26.04","linux/arm64":"ubuntu-26.04-arm","darwin/arm64":"macos-26"}')[inputs.platform] }}
@@ -76,6 +83,7 @@ jobs:
           [[ -n "${MACHINE}" ]] || refuse "no machine builds ${PLATFORM}"
           [[ "${COMMIT}" =~ ^[0-9a-f]{40}$ ]] || refuse 'commit must be a full SHA-1'
           [[ "${SCRIPT}" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ && "${SCRIPT}" != *..* ]] || refuse 'script must be a plain relative path'
+          [[ -z "${VERSION}" || "${VERSION}" =~ ^[0-9A-Za-z][0-9A-Za-z.+_~-]{0,127}$ ]] || refuse 'version holds characters a version does not'
           if [[ -n "${SOURCE}" ]]; then
             jq -e --arg s "${SOURCE}" 'index($s) != null' <<<"${SOURCES}" >/dev/null || refuse "source ${SOURCE} is not in BUILD_SOURCES"
           fi
@@ -101,8 +109,10 @@ jobs:
         env:
           SCRIPT: ${{ inputs.script }}
           PLATFORM: ${{ inputs.platform }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          export REMOTE_BUILD_VERSION="${VERSION}"
           export REMOTE_BUILD_OUT="${RUNNER_TEMP}/out" REMOTE_BUILD_PLATFORM="${PLATFORM}"
           mkdir -p "${REMOTE_BUILD_OUT}"
           cd source
