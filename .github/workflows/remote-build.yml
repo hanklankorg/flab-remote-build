@@ -1,12 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Digg - Agency for Digital Government
+#
 # SPDX-License-Identifier: CC0-1.0
 #
-# Build a source commit on a hosted machine and return the files its script
-# writes to $REMOTE_BUILD_OUT. The caller pulls the result: no secret is
-# stored here and the job connects to nothing of the caller's.
+# Build a source commit on a GitHub-hosted machine and return files, for a
+# forge that cannot supply the machine itself: `forge-ci platform
+# remote-build` starts this workflow, waits and fetches the result. Unlike
+# lending a runner, the machine never connects to the forge, so the forge may
+# sit behind NAT or a firewall and none of its credentials are stored here.
 #
-#   variable BUILD_MACHINES  optional: JSON object, platform to runs-on label
-#   variable BUILD_SOURCES   optional: JSON array of https repositories that
-#                            may be fetched besides this one
+# Copy to .github/workflows/remote-build.yml of a repository the building
+# organization owns. Protect the default branch, set the default workflow
+# token to read-only and store no secrets: anyone who may write Actions there
+# can run a build. Optional variables:
+#
+#   BUILD_MACHINES  JSON object, platform to runs-on label; the default is in
+#                   runs-on below
+#   BUILD_SOURCES   JSON array of https repositories a request may name as its
+#                   source; a sent source needs no entry
+#
+# The script the request names runs in the source tree and writes the files to
+# return into $REMOTE_BUILD_OUT; $REMOTE_BUILD_PLATFORM names the platform.
+# The token of the requesting forge needs Actions write here, Contents write
+# as well when it sends sources, and must not hold Workflows. A public
+# repository publishes its logs and sent sources.
 name: Remote build
 run-name: build ${{ inputs.request-id }}
 on:
@@ -92,7 +108,7 @@ jobs:
           cd source
           bash "${SCRIPT}"
       - name: Upload the result
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: result-${{ inputs.request-id }}
           path: ${{ runner.temp }}/out
