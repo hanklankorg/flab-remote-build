@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: CC0-1.0
+#
+# Build a source commit on a hosted machine and return the files its script
+# writes to $REMOTE_BUILD_OUT. The caller pulls the result: no secret is
+# stored here and the job connects to nothing of the caller's.
+#
+#   variable BUILD_MACHINES  optional: JSON object, platform to runs-on label
+#   variable BUILD_SOURCES   optional: JSON array of https repositories that
+#                            may be fetched besides this one
+name: Remote build
+run-name: build ${{ inputs.request-id }}
+on:
+  workflow_dispatch:
+    inputs:
+      request-id:
+        description: The caller's id for this request (16 hex digits)
+        required: true
+        type: string
+      platform:
+        description: os/arch, a key of the machine table
+        required: true
+        type: string
+      commit:
+        description: The source commit to build
+        required: true
+        type: string
+      script:
+        description: Path of the build script inside the source
+        required: true
+        type: string
+      source:
+        description: https URL of the source; empty means a src/ branch here
+        required: false
+        default: ""
+        type: string
+permissions: {}
+jobs:
+  build:
+    name: Build for ${{ inputs.platform }}
+    runs-on: ${{ fromJSON(vars.BUILD_MACHINES || '{"linux/amd64":"ubuntu-26.04","linux/arm64":"ubuntu-26.04-arm","darwin/arm64":"macos-26"}')[inputs.platform] || 'ubuntu-26.04' }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the request
+        env:
+          REQUEST_ID: ${{ inputs.request-id }}
+          PLATFORM: ${{ inputs.platform }}
+          COMMIT: ${{ inputs.commit }}
+          SCRIPT: ${{ inputs.script }}
+          SOURCE: ${{ inputs.source }}
+          OWN: ${{ github.server_url }}/${{ github.repository }}
+          MACHINE: ${{ fromJSON(vars.BUILD_MACHINES || '{"linux/amd64":"ubuntu-26.04","linux/arm64":"ubuntu-26.04-arm","darwin/arm64":"macos-26"}')[inputs.platform] }}
+          SOURCES: ${{ vars.BUILD_SOURCES || '[]' }}
+        run: |
+          set -euo pipefail
+          refuse() { echo "ERROR: $1" >&2; exit 1; }
+          [[ "${REQUEST_ID}" =~ ^[0-9a-f]{16}$ ]] || refuse 'request-id must be 16 hex digits'
+          [[ -n "${MACHINE}" ]] || refuse "no machine builds ${PLATFORM}"
+          [[ "${COMMIT}" =~ ^[0-9a-f]{40}$ ]] || refuse 'commit must be a full SHA-1'
+          [[ "${SCRIPT}" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ && "${SCRIPT}" != *..* ]] || refuse 'script must be a plain relative path'
+          if [[ -n "${SOURCE}" ]]; then
+            jq -e --arg s "${SOURCE}" 'index($s) != null' <<<"${SOURCES}" >/dev/null || refuse "source ${SOURCE} is not in BUILD_SOURCES"
+          fi
+      - name: Fetch the source
+        env:
+          REQUEST_ID: ${{ inputs.request-id }}
+          COMMIT: ${{ inputs.commit }}
+          SOURCE: ${{ inputs.source }}
+          OWN: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git init --quiet source
+          cd source
+          if [[ -n "${SOURCE}" ]]; then
+            url="${SOURCE}" ref="${COMMIT}"
+          else
+            url="${OWN}" ref="refs/heads/src/${REQUEST_ID}"
+          fi
+          GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags --depth=1 --no-recurse-submodules "${url}" "${ref}"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "${COMMIT}"
+      - name: Run the build script
+        env:
+          SCRIPT: ${{ inputs.script }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          export REMOTE_BUILD_OUT="${RUNNER_TEMP}/out" REMOTE_BUILD_PLATFORM="${PLATFORM}"
+          mkdir -p "${REMOTE_BUILD_OUT}"
+          cd source
+          bash "${SCRIPT}"
+      - name: Upload the result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: result-${{ inputs.request-id }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          retention-days: 1
